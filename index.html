@@ -374,7 +374,7 @@ function glide(now) {
   // Zoom out quickly so the traveller stays in view, and back in gently.
   const zoom = z + (goal.zoom - z) * ease(goal.zoom < z ? 4.5 : 2);
   const center = map.unproject(c.add(target.subtract(c).multiplyBy(ease(3.5))), 0);
-  map._move(center, zoom, { flyTo: true });
+  map._move(center, zoom, { flyTo: true, pinch: true });
   renderer._onZoomEnd();   // re-project every line for this exact frame
   renderer._reset();
   if (done || now - tilesAt > 250) { tilesAt = now; map._moveEnd(true); }
