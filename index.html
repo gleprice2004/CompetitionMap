@@ -1,0 +1,664 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>Cuber Travel Map</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+  :root { --ink:#1c2430; --muted:#6b7686; --line:#e3e7ee; --bg:#f6f7f9; --card:#fff; --a:#2563eb; --b:#e8590c; }
+  * { box-sizing:border-box; }
+  [hidden] { display:none !important; }
+  body { margin:0; font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; color:var(--ink); background:var(--bg); }
+  main { max-width:1280px; margin:0 auto; padding:20px 16px 40px; }
+  h1 { font-size:22px; margin:0 0 2px; }
+  .sub { color:var(--muted); margin:0 0 16px; }
+  .panel { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; margin-bottom:12px; }
+  button, input { font:inherit; color:inherit; }
+  button { border:1px solid var(--line); background:#fff; border-radius:8px; padding:6px 12px; cursor:pointer; }
+  button:hover { background:#f0f3f8; }
+  a { color:var(--a); }
+
+  .searches { display:flex; gap:12px; flex-wrap:wrap; }
+  .search { position:relative; flex:1 1 280px; }
+  .search input { width:100%; padding:10px 34px 10px 14px; border:2px solid var(--line); border-radius:10px; outline:none; }
+  .search input:focus { border-color:var(--c); }
+  .search .clear { position:absolute; right:6px; top:6px; border:0; background:none; padding:4px 8px; color:var(--muted); }
+  .sugg { position:absolute; z-index:2000; left:0; right:0; top:calc(100% + 4px); background:#fff; border:1px solid var(--line); border-radius:10px; box-shadow:0 10px 30px rgba(20,30,50,.14); max-height:320px; overflow:auto; }
+  .sugg div { padding:8px 14px; cursor:pointer; display:flex; justify-content:space-between; gap:10px; }
+  .sugg div.on { background:#eef3ff; }
+  .sugg small { color:var(--muted); white-space:nowrap; }
+  .sugg .note { cursor:default; color:var(--muted); }
+
+  .controls { display:flex; flex-wrap:wrap; gap:10px 18px; align-items:center; margin-bottom:8px; }
+  #play { min-width:92px; background:var(--ink); color:#fff; border-color:var(--ink); font-weight:600; }
+  #date { font-size:18px; font-weight:650; min-width:150px; font-variant-numeric:tabular-nums; }
+  .controls label { display:flex; gap:6px; align-items:center; color:var(--muted); }
+  #speedNum { width:72px; padding:4px 6px; border:1px solid var(--line); border-radius:6px; }
+  #timeline { position:relative; height:74px; cursor:pointer; touch-action:none; user-select:none; outline-offset:2px; }
+  #timeline svg { display:block; width:100%; height:100%; overflow:visible; }
+  #tip { position:absolute; bottom:100%; transform:translateX(-50%); background:var(--ink); color:#fff; padding:4px 8px; border-radius:6px; font-size:12px; white-space:nowrap; pointer-events:none; z-index:1500; }
+
+  .mapwrap { position:relative; border:1px solid var(--line); border-radius:12px; overflow:hidden; margin-bottom:12px; }
+  #map { height:min(68vh,640px); min-height:420px; background:#eef1f5; }
+  .leaflet-tile-pane { filter:grayscale(1) brightness(1.06) contrast(.92); }
+  #cards { position:absolute; z-index:1000; top:10px; right:10px; width:290px; max-height:calc(100% - 40px); overflow:auto; display:flex; flex-direction:column; gap:8px; }
+  .card { background:rgba(255,255,255,.96); border:1px solid var(--line); border-top:4px solid var(--c); border-radius:10px; padding:10px 12px; box-shadow:0 6px 20px rgba(20,30,50,.12); }
+  .card h3 { margin:0; font-size:14px; }
+  .card .meta { color:var(--muted); font-size:12px; }
+  .card table { width:100%; border-collapse:collapse; margin-top:6px; font-size:12px; font-variant-numeric:tabular-nums; }
+  .card td, .card th { padding:2px 4px 2px 0; border-top:1px solid var(--line); text-align:left; vertical-align:top; }
+  .card th { color:var(--muted); font-weight:500; }
+  .pb { font-size:9px; font-weight:700; background:#e7f6ec; color:#14733b; border-radius:4px; padding:0 3px; margin-left:3px; }
+  .card summary { cursor:pointer; color:var(--muted); font-size:12px; margin-top:6px; }
+
+  #stats { display:grid; gap:12px; grid-template-columns:repeat(auto-fit,minmax(300px,1fr)); }
+  #stats .panel { border-top:4px solid var(--c); margin:0; }
+  .nums { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; margin-top:8px; }
+  .nums b { display:block; font-size:20px; font-variant-numeric:tabular-nums; }
+  .nums span { color:var(--muted); font-size:12px; }
+  #together { margin-top:12px; }
+  #status { color:var(--muted); margin:8px 0 0; }
+  #status:empty { display:none; }
+  .foot { color:var(--muted); font-size:12px; margin-top:20px; }
+  @media (max-width:700px) {
+    #cards { position:static; width:auto; max-height:none; padding:8px; }
+    #map { height:56vh; min-height:320px; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <h1>Cuber Travel Map</h1>
+  <p class="sub">Search a WCA competitor and replay their journey from competition to competition.</p>
+
+  <section class="panel">
+    <div class="searches">
+      <div class="search" style="--c:var(--a)">
+        <input id="q0" placeholder="Name or WCA ID" autocomplete="off" spellcheck="false" aria-label="Competitor name or WCA ID">
+        <button class="clear" data-i="0" title="Clear" hidden>✕</button>
+        <div class="sugg" hidden></div>
+      </div>
+      <div class="search" style="--c:var(--b)">
+        <input id="q1" placeholder="Compare with… (optional)" autocomplete="off" spellcheck="false" aria-label="Second competitor name or WCA ID">
+        <button class="clear" data-i="1" title="Clear" hidden>✕</button>
+        <div class="sugg" hidden></div>
+      </div>
+    </div>
+    <p id="status" role="status"></p>
+  </section>
+
+  <div id="viewer" hidden>
+    <section class="panel">
+      <div class="controls">
+        <button id="play">▶ Play</button>
+        <button id="restart" title="Back to the first competition">⏮</button>
+        <span id="date"></span>
+        <label>Speed <input id="speed" type="range" min="0" max="1000"> <input id="speedNum" type="number" min="1" max="2000"> days/sec</label>
+        <label><input id="skip" type="checkbox" checked> Skip long gaps</label>
+        <label><input id="follow" type="checkbox" checked> Camera follows</label>
+        <button id="fit">Show whole journey</button>
+        <button id="units">km</button>
+      </div>
+      <div id="timeline" tabindex="0" role="slider" aria-label="Timeline date">
+        <svg></svg>
+        <div id="tip" hidden></div>
+      </div>
+    </section>
+    <div class="mapwrap">
+      <div id="map"></div>
+      <div id="cards"></div>
+    </div>
+    <div id="stats"></div>
+    <div id="together"></div>
+  </div>
+
+  <p class="foot">Based on competition results owned and maintained by the World Cube Association, loaded live from <a href="https://www.worldcubeassociation.org">worldcubeassociation.org</a>. This is an unofficial site. Lines and distances are straight venue-to-venue estimates, not actual travel routes.</p>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+"use strict";
+const API = "https://www.worldcubeassociation.org/api/v0";
+const DAY = 864e5;
+const COLORS = ["#2563eb", "#e8590c"];
+const HOP_SECONDS = 1.2;          // screen time of one flight
+const LINGER_SECONDS = 1.0;       // pause after arriving before a gap is fast-forwarded
+const SKIP_FACTOR = 15;           // how much faster quiet stretches play
+const EVENTS = { "333":"3x3","222":"2x2","444":"4x4","555":"5x5","666":"6x6","777":"7x7","333bf":"3x3 BLD","333fm":"FMC","333oh":"OH","333ft":"Feet","clock":"Clock","minx":"Megaminx","pyram":"Pyraminx","skewb":"Skewb","sq1":"Square-1","444bf":"4x4 BLD","555bf":"5x5 BLD","333mbf":"Multi-BLD","333mbo":"Multi (old)","magic":"Magic","mmagic":"M. Magic" };
+const ROUND_ORDER = { "0":0, h:0, "1":1, d:1, "2":2, e:2, "3":3, g:3, b:4, c:5, f:5 };
+
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const toDay = iso => Math.round(Date.parse(iso + "T00:00:00Z") / DAY);
+const fmtDay = (d, opts = { year:"numeric", month:"short", day:"numeric" }) =>
+  new Date(Math.floor(d) * DAY).toLocaleDateString("en-GB", { timeZone:"UTC", ...opts });
+let regionNames;
+try { regionNames = new Intl.DisplayNames(["en"], { type:"region" }); } catch {}
+const country = c => { try { return regionNames.of(c); } catch { return c || ""; } };
+
+/* ---------- data ---------- */
+async function getJSON(path, signal) {
+  const res = await fetch(API + path, { signal });
+  if (!res.ok) throw new Error(res.status === 404 ? "Competitor not found." :
+    res.status === 429 ? "The WCA site is rate-limiting requests. Wait a minute and try again." : `WCA request failed (${res.status}).`);
+  return res.json();
+}
+
+// Multi-location events (e.g. worldwide FMC) have no single venue, so they stay off the route.
+const hasVenue = c => Number.isFinite(c.latitude_degrees) && Number.isFinite(c.longitude_degrees)
+  && (c.latitude_degrees !== 0 || c.longitude_degrees !== 0)
+  && !(/^X[A-Z]$/.test(c.country_iso2) && c.country_iso2 !== "XK");
+
+async function loadPerson(id) {
+  const eid = encodeURIComponent(id);
+  const [info, comps, results] = await Promise.all([
+    getJSON(`/persons/${eid}`),
+    getJSON(`/persons/${eid}/competitions`),
+    getJSON(`/persons/${eid}/results`).catch(() => null)
+  ]);
+  comps.sort((a, b) => a.start_date.localeCompare(b.start_date) || a.id.localeCompare(b.id));
+  const byComp = new Map();
+  for (const r of results || []) {
+    if (!byComp.has(r.competition_id)) byComp.set(r.competition_id, []);
+    byComp.get(r.competition_id).push(r);
+  }
+  // Walk history in order to mark personal bests.
+  const best = {};
+  for (const c of comps) {
+    c.results = (byComp.get(c.id) || []).sort((a, b) => a.event_id.localeCompare(b.event_id) || (ROUND_ORDER[a.round_type_id] ?? 0) - (ROUND_ORDER[b.round_type_id] ?? 0));
+    for (const r of c.results) {
+      for (const [key, flag] of [["best", "pbSingle"], ["average", "pbAverage"]]) {
+        const v = r[key], k = r.event_id + key;
+        if (v > 0 && (best[k] === undefined || v <= best[k])) { best[k] = v; r[flag] = true; }
+      }
+    }
+  }
+  const route = comps.filter(hasVenue);
+  if (!route.length) throw new Error("No competitions with a venue location found for this person.");
+  route.forEach(c => c.day = toDay(c.start_date));
+  return { id, name: info.person.name, hasResults: results !== null, route, offMap: comps.length - route.length };
+}
+
+/* ---------- geometry ---------- */
+const R = Math.PI / 180;
+const merc = (lat, lng) => [lng, Math.log(Math.tan(Math.PI / 4 + Math.max(-85, Math.min(85, lat)) * R / 2)) / R];
+const unmerc = ([x, y]) => [(2 * Math.atan(Math.exp(y * R)) - Math.PI / 2) / R, x];
+function km(a, b) {
+  const s = Math.sin((b.latitude_degrees - a.latitude_degrees) * R / 2) ** 2 +
+    Math.cos(a.latitude_degrees * R) * Math.cos(b.latitude_degrees * R) * Math.sin((b.longitude_degrees - a.longitude_degrees) * R / 2) ** 2;
+  return 12742 * Math.asin(Math.min(1, Math.sqrt(s)));
+}
+function arc(a, b) {
+  const p = merc(...a), q = merc(...b), dx = q[0] - p[0], dy = q[1] - p[1];
+  const bend = dx >= 0 ? .16 : -.16;   // always bow "upwards"
+  const m = [(p[0] + q[0]) / 2 - dy * bend, (p[1] + q[1]) / 2 + dx * bend];
+  return Array.from({ length: 49 }, (_, i) => {
+    const t = i / 48, u = 1 - t;
+    return unmerc([u*u*p[0] + 2*u*t*m[0] + t*t*q[0], u*u*p[1] + 2*u*t*m[1] + t*t*q[1]]);
+  });
+}
+// The map repeats sideways, so draw everything on neighbouring copies too.
+const COPIES = [-720, -360, 0, 360, 720];
+const shifted = ([lat, lng], d) => [lat, lng + d];
+const copies = pts => COPIES.map(d => pts.map(p => shifted(p, d)));
+const near = (ll, ref) => shifted(ll, Math.round((ref - ll[1]) / 360) * 360);
+
+// Keep each longitude within 180° of the previous one so Pacific hops take the short way.
+function prepare(person) {
+  let prev, total = 0;
+  person.route.forEach((c, i) => {
+    let lng = c.longitude_degrees;
+    if (prev !== undefined) lng += Math.round((prev - lng) / 360) * 360;
+    c.ll = [c.latitude_degrees, lng]; prev = lng;
+    if (i) total += km(person.route[i - 1], c);
+    c.cumKm = total;
+  });
+  person.legs = person.route.map((c, i) => i ? arc(person.route[i - 1].ll, c.ll) : null);
+}
+
+/* ---------- state & map ---------- */
+const people = [null, null];
+let map, layers = [null, null];
+let t = 0, start = 0, end = 1, speed = 30, playing = false, last = 0, miles = false;
+
+function initMap() {
+  if (map) return;
+  map = L.map("map", { preferCanvas: true, zoomSnap: .25 }).setView([20, 0], 2);
+  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    maxZoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+  }).addTo(map);
+  // If the user drags or zooms, stop moving the camera for them.
+  map.on("dragstart", () => $("#follow").checked = false);
+  map.getContainer().addEventListener("wheel", () => $("#follow").checked = false, { passive: true });
+}
+
+function buildLayers(i) {
+  layers[i]?.group.remove();
+  layers[i] = null;
+  const p = people[i];
+  if (!p) return;
+  const color = COLORS[i], group = L.layerGroup().addTo(map);
+  const lines = p.legs.map(pts => pts && L.polyline(copies(pts), { color, weight: 2.5, opacity: .7, interactive: false }));
+  const dots = p.route.map(c => L.featureGroup(COPIES.map(d => L.circleMarker(shifted(c.ll, d), { radius: 4.5, color, weight: 2, fillColor: "#fff", fillOpacity: 1 })
+    .bindTooltip(`${esc(c.name)}<br>${fmtDay(c.day)}`))).on("click", () => jump(c.day)));
+  const partial = L.polyline([], { color, weight: 3.5, interactive: false }).addTo(group);
+  const head = L.featureGroup(COPIES.map(() => L.circleMarker(p.route[0].ll, { radius: 8, color: "#fff", weight: 3, fillColor: color, fillOpacity: 1 })
+    .bindTooltip(esc(p.name))));
+  layers[i] = { group, lines, dots, partial, head, shown: 0, leg: null };
+}
+
+// Where is this person at time t? k = last competition reached, f = progress of the flight to k+1.
+function position(p, time) {
+  const route = p.route;
+  let lo = -1, hi = route.length - 1;
+  while (lo < hi) { const mid = (lo + hi + 1) >> 1; route[mid].day <= time ? lo = mid : hi = mid - 1; }
+  const next = route[lo + 1];
+  let f = 0;
+  if (lo >= 0 && next) {
+    const depart = Math.max(next.day - speed * HOP_SECONDS, route[lo].day);
+    if (time > depart) f = (time - depart) / (next.day - depart);
+  }
+  return { k: lo, f };
+}
+
+const ease = x => x < .5 ? 2*x*x : 1 - (-2*x + 2) ** 2 / 2;
+let cardKey = "";
+
+function render() {
+  const following = $("#follow").checked;
+  let newLeg = false;
+  const focus = [];
+  const state = people.map((p, i) => {
+    if (!p) return null;
+    const l = layers[i], { k, f } = position(p, t);
+    const shown = k + 1;
+    for (let j = l.shown; j < shown; j++) { l.lines[j] && l.group.addLayer(l.lines[j]); l.group.addLayer(l.dots[j]); }
+    for (let j = shown; j < l.shown; j++) { l.lines[j] && l.group.removeLayer(l.lines[j]); l.group.removeLayer(l.dots[j]); }
+    l.shown = shown;
+    if (k < 0) { l.partial.setLatLngs([]); l.group.removeLayer(l.head); return { k, f }; }
+    let at = p.route[k].ll;
+    if (f > 0) {
+      const pts = p.legs[k + 1], x = ease(f) * (pts.length - 1), n = Math.floor(x), r = x - n;
+      const b = pts[Math.min(n + 1, pts.length - 1)];
+      at = [pts[n][0] + (b[0] - pts[n][0]) * r, pts[n][1] + (b[1] - pts[n][1]) * r];
+      l.partial.setLatLngs(copies([...pts.slice(0, n + 1), at]));
+      focus.push(p.route[k].ll, p.route[k + 1].ll);
+    } else {
+      l.partial.setLatLngs([]);
+      focus.push(at);
+    }
+    l.head.getLayers().forEach((m, c) => m.setLatLng(shifted(at, COPIES[c])));
+    if (!map.hasLayer(l.head)) l.group.addLayer(l.head);
+    l.head.eachLayer(m => m._map && m.bringToFront());
+    const leg = `${k}:${f > 0}`;
+    if (leg !== l.leg) { l.leg = leg; newLeg = true; }
+    return { k, f };
+  });
+
+  if (following && newLeg && focus.length) moveCamera(focus.map(ll => near(ll, focus[0][1])));
+  const key = state.map(s => s ? s.k : "-").join() + miles;
+  if (key !== cardKey) { cardKey = key; renderCards(state); renderStats(state); }
+  $("#date").textContent = fmtDay(t);
+  drawPlayhead();
+}
+
+function moveCamera(points) {
+  const b = L.latLngBounds(points);
+  const wide = window.innerWidth > 700;
+  const pad = { paddingTopLeft: [40, 40], paddingBottomRight: [wide ? 340 : 40, 40], maxZoom: 7 };
+  const want = map.getBoundsZoom(b.pad(.2), false, L.point(wide ? 380 : 80, 80));
+  const visible = map.getBounds().pad(-.12).contains(b);
+  if (!visible || Math.min(want, 7) - map.getZoom() > 2) map.flyToBounds(b, { ...pad, duration: .8 });
+}
+
+function fitAll() {
+  const routes = people.filter(Boolean).map(p => p.route.map(c => c.ll));
+  const mean = r => r.reduce((sum, ll) => sum + ll[1], 0) / r.length;
+  // Move the second route onto the same world copy as the first.
+  const pts = routes.flatMap(r => r.map(ll => shifted(ll, Math.round((mean(routes[0]) - mean(r)) / 360) * 360)));
+  const wide = window.innerWidth > 700;
+  if (pts.length) map.fitBounds(L.latLngBounds(pts), { paddingTopLeft: [30, 30], paddingBottomRight: [wide ? 320 : 30, 30], maxZoom: 9, animate: false });
+}
+
+/* ---------- results formatting ---------- */
+function clockTime(s) {
+  const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, sec = s % 60;
+  return (h ? `${h}:${String(m).padStart(2, "0")}` : m) + ":" + String(sec).padStart(2, "0");
+}
+function fmtResult(v, event, isAverage) {
+  if (v === 0 || v === undefined) return "";
+  if (v === -1) return "DNF";
+  if (v === -2) return "DNS";
+  if (event === "333fm") return isAverage ? (v / 100).toFixed(2) : String(v);
+  if (event === "333mbf" || event === "333mbo") {
+    if (v >= 1e9) {   // old multi format: 1SSAATTTTT
+      const solved = 99 - Math.floor(v / 1e7) % 100, tried = Math.floor(v / 1e5) % 100, secs = v % 1e5;
+      return `${solved}/${tried}` + (secs === 99999 ? "" : ` ${clockTime(secs)}`);
+    }
+    const diff = 99 - Math.floor(v / 1e7), secs = Math.floor(v / 100) % 1e5, missed = v % 100;
+    return `${diff + missed}/${diff + 2 * missed}` + (secs === 99999 ? "" : ` ${clockTime(secs)}`);
+  }
+  const m = Math.floor(v / 6000), s = ((v % 6000) / 100).toFixed(2);
+  return m ? `${m}:${s.padStart(5, "0")}` : s;
+}
+
+/* ---------- cards & stats ---------- */
+const openState = {};
+function renderCards(state) {
+  $("#cards").innerHTML = state.map((s, i) => {
+    if (!s || s.k < 0) return "";
+    const p = people[i], c = p.route[s.k];
+    // One row per event: its last (furthest) round for placing, best values across rounds.
+    const events = new Map();
+    for (const r of c.results) {
+      const e = events.get(r.event_id) || { id: r.event_id, best: 0, average: 0 };
+      e.final = r;
+      for (const key of ["best", "average"]) if (r[key] !== 0 && (e[key] === 0 || (r[key] > 0 && (e[key] < 0 || r[key] < e[key])))) e[key] = r[key];
+      e.pbS ||= r.pbSingle; e.pbA ||= r.pbAverage;
+      events.set(r.event_id, e);
+    }
+    const rows = [...events.values()].map(e => {
+      const fin = e.final, isFinal = ["f", "c"].includes(fin.round_type_id);
+      const medal = isFinal && fin.pos <= 3 && fin.best > 0 ? ["🥇","🥈","🥉"][fin.pos - 1] : fin.pos;
+      return `<tr><td>${esc(EVENTS[e.id] || e.id)}</td><td>${medal}</td>
+        <td>${fmtResult(e.best, e.id)}${e.pbS ? '<span class="pb">PB</span>' : ""}</td>
+        <td>${fmtResult(e.average, e.id, true)}${e.pbA ? '<span class="pb">PB</span>' : ""}</td></tr>`;
+    }).join("");
+    const dates = c.start_date === c.end_date ? fmtDay(c.day) : `${fmtDay(c.day, { day:"numeric", month:"short" })} – ${fmtDay(toDay(c.end_date))}`;
+    const open = openState[i] ?? (window.innerWidth > 700 && !(people[0] && people[1]));
+    return `<div class="card" style="--c:${COLORS[i]}">
+      <div class="meta">${esc(p.name)} · #${s.k + 1} of ${p.route.length}</div>
+      <h3><a href="https://www.worldcubeassociation.org/competitions/${encodeURIComponent(c.id)}" target="_blank" rel="noopener">${esc(c.name)}</a></h3>
+      <div class="meta">${dates}<br>${esc(c.city)}, ${esc(country(c.country_iso2))}</div>
+      ${rows ? `<details data-i="${i}" ${open ? "open" : ""}><summary>Results (${events.size} events)</summary>
+        <table><tr><th>Event</th><th>Place</th><th>Single</th><th>Average</th></tr>${rows}</table></details>`
+        : `<div class="meta">${p.hasResults ? "No results listed." : "Results could not be loaded."}</div>`}
+    </div>`;
+  }).join("");
+  document.querySelectorAll("#cards details").forEach(d => d.querySelector("summary").addEventListener("click", () => openState[d.dataset.i] = !d.open));
+}
+
+function renderStats(state) {
+  const unit = miles ? "mi" : "km";
+  const dist = v => Math.round(miles ? v * .621371 : v).toLocaleString("en") + " " + unit;
+  $("#stats").innerHTML = state.map((s, i) => {
+    if (!s) return "";
+    const p = people[i], seen = p.route.slice(0, s.k + 1);
+    let medals = 0, pbs = 0, longest = 0;
+    seen.forEach((c, j) => {
+      if (j) longest = Math.max(longest, c.cumKm - seen[j - 1].cumKm);
+      for (const r of c.results) {
+        if (["f","c"].includes(r.round_type_id) && r.pos <= 3 && r.best > 0) medals++;
+        pbs += !!r.pbSingle + !!r.pbAverage;
+      }
+    });
+    const num = (v, label) => `<div><b>${v}</b><span>${label}</span></div>`;
+    return `<div class="panel" style="--c:${COLORS[i]}">
+      <b>${esc(p.name)}</b> <a href="https://www.worldcubeassociation.org/persons/${encodeURIComponent(p.id)}" target="_blank" rel="noopener">${esc(p.id)}</a>
+      <div class="nums">
+        ${num(dist(seen.length ? seen.at(-1).cumKm : 0), "travelled")}
+        ${num(seen.length, "competitions")}
+        ${num(new Set(seen.map(c => c.country_iso2)).size, "countries")}
+        ${num(dist(longest), "longest hop")}
+        ${num(p.hasResults ? medals : "–", "medals")}
+        ${num(p.hasResults ? pbs : "–", "personal bests set")}
+      </div>
+      ${p.offMap ? `<p class="meta" style="color:var(--muted);margin:8px 0 0">${p.offMap} multi-location competition(s) not shown on the map.</p>` : ""}
+    </div>`;
+  }).join("");
+
+  if (people[0] && people[1]) {
+    const other = new Set(people[1].route.map(c => c.id));
+    const shared = people[0].route.filter(c => other.has(c.id) && c.day <= t);
+    $("#together").innerHTML = `<div class="panel"><b>${shared.length}</b> competition(s) attended together so far${shared.length ? `; most recent: ${esc(shared.at(-1).name)}` : ""}.</div>`;
+  } else $("#together").innerHTML = "";
+}
+
+/* ---------- timeline ---------- */
+const svg = $("#timeline svg");
+const PAD = 14;
+let width = 0;
+const xOf = day => PAD + (day - start) / (end - start) * (width - 2 * PAD);
+const dayAt = x => start + Math.max(0, Math.min(1, (x - PAD) / (width - 2 * PAD))) * (end - start);
+
+function ticks() {
+  // Choose label spacing from the pixel width available per month.
+  const months = (end - start) / 30.44, pxPerMonth = (width - 2 * PAD) / months;
+  const labelEvery = [1, 2, 3, 6, 12, 24, 60].find(n => n * pxPerMonth >= 52) || 120;
+  const minorEvery = labelEvery <= 2 ? 1 : labelEvery <= 6 ? 1 : labelEvery === 12 ? 3 : 12;
+  const d = new Date(start * DAY);
+  let y = d.getUTCFullYear(), m = d.getUTCMonth(), out = "";
+  for (;;) {
+    const day = Date.UTC(y, m, 1) / DAY;
+    if (day > end) break;
+    const index = y * 12 + m;
+    if (day >= start) {
+      const x = xOf(day);
+      if (index % labelEvery === 0) {
+        const label = m === 0 ? y : fmtDay(day, { month:"short" });
+        out += `<line x1="${x}" x2="${x}" y1="30" y2="50" stroke="#aab3c0"/><text x="${x}" y="65" text-anchor="middle" font-size="11" fill="#6b7686" ${m === 0 ? 'font-weight="700"' : ""}>${label}</text>`;
+      } else if (index % minorEvery === 0 && minorEvery * pxPerMonth >= 4) {
+        out += `<line x1="${x}" x2="${x}" y1="36" y2="44" stroke="#cfd5de"/>`;
+      }
+    }
+    if (++m > 11) { m = 0; y++; }
+  }
+  return out;
+}
+
+function drawTimeline() {
+  width = $("#timeline").clientWidth;
+  if (!width) return;
+  const marks = people.map((p, i) => !p ? "" : p.route.map(c =>
+    `<circle cx="${xOf(c.day)}" cy="${i ? 50 : (people[1] ? 30 : 40)}" r="3.5" fill="${COLORS[i]}" opacity=".75"/>`).join("")).join("");
+  svg.innerHTML = `<rect x="${PAD}" y="38" width="${width - 2 * PAD}" height="4" rx="2" fill="#dfe4ec"/>
+    <rect id="done" x="${PAD}" y="38" height="4" rx="2" width="0" fill="#1c2430"/>
+    ${ticks()}${marks}
+    <g id="head"><line y1="16" y2="54" stroke="#1c2430" stroke-width="2"/><circle cy="16" r="7" fill="#1c2430"/></g>`;
+  drawPlayhead();
+}
+
+function drawPlayhead() {
+  const head = svg.querySelector("#head");
+  if (!head) return;
+  const x = xOf(t);
+  head.setAttribute("transform", `translate(${x},0)`);
+  svg.querySelector("#done").setAttribute("width", Math.max(0, x - PAD));
+  const tl = $("#timeline");
+  tl.setAttribute("aria-valuetext", fmtDay(t));
+  tl.setAttribute("aria-valuemin", start); tl.setAttribute("aria-valuemax", end); tl.setAttribute("aria-valuenow", Math.floor(t));
+}
+
+function jump(day) { t = Math.max(start, Math.min(end, day)); cardKey = ""; render(); }
+
+const timeline = $("#timeline");
+let dragging = false;
+function scrub(e) {
+  const x = e.clientX - timeline.getBoundingClientRect().left;
+  // Snap to a competition marker when the pointer is very close to one.
+  let day = dayAt(x), near = 6;
+  for (const p of people) for (const c of p?.route || []) {
+    const d = Math.abs(xOf(c.day) - x);
+    if (d < near) { near = d; day = c.day; }
+  }
+  jump(day);
+}
+timeline.addEventListener("pointerdown", e => { dragging = true; timeline.setPointerCapture(e.pointerId); scrub(e); });
+timeline.addEventListener("pointerup", () => dragging = false);
+timeline.addEventListener("pointercancel", () => dragging = false);
+timeline.addEventListener("pointermove", e => {
+  if (dragging) scrub(e);
+  const x = e.clientX - timeline.getBoundingClientRect().left, day = dayAt(x);
+  const hit = people.flatMap(p => p?.route || []).find(c => Math.abs(xOf(c.day) - x) < 6);
+  const tip = $("#tip");
+  tip.textContent = hit ? `${hit.name} · ${fmtDay(hit.day)}` : fmtDay(day);
+  tip.style.left = Math.max(100, Math.min(width - 100, x)) + "px";
+  tip.hidden = false;
+});
+timeline.addEventListener("pointerleave", () => $("#tip").hidden = true);
+timeline.addEventListener("keydown", e => {
+  const step = e.shiftKey ? 30 : 7;
+  if (e.key === "ArrowLeft") jump(t - step);
+  else if (e.key === "ArrowRight") jump(t + step);
+  else if (e.key === "Home") jump(start);
+  else if (e.key === "End") jump(end);
+  else return;
+  e.preventDefault();
+});
+new ResizeObserver(drawTimeline).observe(timeline);
+
+/* ---------- playback ---------- */
+function setPlaying(on) {
+  playing = on;
+  $("#play").textContent = on ? "❚❚ Pause" : "▶ Play";
+  if (on) { last = performance.now(); requestAnimationFrame(frame); }
+}
+
+// A stretch is "quiet" when nobody is flying and nobody has just arrived.
+function quietUntil() {
+  let resume = end;
+  for (const p of people) {
+    if (!p) continue;
+    const { k } = position(p, t);
+    if (k >= 0 && t - p.route[k].day < speed * LINGER_SECONDS) return t;
+    const next = p.route[k + 1];
+    if (next) resume = Math.min(resume, next.day - speed * HOP_SECONDS);
+  }
+  return Math.max(t, resume);
+}
+
+let frameId = 0;
+function frame(now) {
+  if (!playing) return;
+  cancelAnimationFrame(frameId);
+  const dt = Math.min(.1, Math.max(0, (now - last) / 1000));
+  last = now;
+  const quiet = $("#skip").checked ? quietUntil() : t;
+  t = quiet > t ? Math.min(quiet, t + dt * speed * SKIP_FACTOR) : t + dt * speed;
+  if (t >= end) { t = end; setPlaying(false); }
+  render();
+  if (playing) frameId = requestAnimationFrame(frame);
+}
+
+function setSpeed(v) {
+  speed = Math.max(1, Math.min(2000, Math.round(v) || 1));
+  $("#speedNum").value = speed;
+  $("#speed").value = Math.log(speed) / Math.log(2000) * 1000;   // log scale: fine control at slow speeds
+}
+
+$("#play").onclick = () => { if (!playing && t >= end) jump(start); setPlaying(!playing); };
+$("#restart").onclick = () => jump(start);
+$("#speed").oninput = e => setSpeed(2000 ** (e.target.value / 1000));
+$("#speedNum").onchange = e => setSpeed(+e.target.value);
+$("#fit").onclick = () => { $("#follow").checked = false; fitAll(); };
+$("#units").onclick = e => { miles = !miles; e.target.textContent = miles ? "mi" : "km"; render(); };
+document.addEventListener("keydown", e => {
+  if (e.code === "Space" && !$("#viewer").hidden && !/INPUT|BUTTON|SUMMARY|A/.test(e.target.tagName)) { e.preventDefault(); $("#play").click(); }
+});
+
+/* ---------- loading a person ---------- */
+const tokens = [0, 0];
+const loading = ["", ""], errors = ["", ""];
+const showStatus = () => $("#status").textContent = [...loading, ...errors].filter(Boolean).join(" ");
+
+function refresh() {
+  setPlaying(false);
+  const present = people.filter(Boolean);
+  $("#viewer").hidden = !present.length;
+  history.replaceState(null, "", location.pathname + location.search +
+    (present.length ? "#" + people.map(p => p?.id || "").join(",").replace(/,$/, "") : ""));
+  if (!present.length) return;
+  initMap();
+  map.invalidateSize();
+  start = Math.min(...present.map(p => p.route[0].day));
+  end = Math.max(...present.map(p => p.route.at(-1).day));
+  if (end === start) end = start + 1;
+  people.forEach((p, i) => { if (p) prepare(p); buildLayers(i); });
+  t = start; cardKey = "";
+  setSpeed((end - start) / 60);      // whole career in about a minute by default
+  $("#follow").checked = true;
+  fitAll();
+  drawTimeline();
+  render();
+}
+
+async function choose(i, id) {
+  const token = ++tokens[i];
+  loading[i] = `Loading ${id}…`; errors[i] = ""; showStatus();
+  try {
+    const p = await loadPerson(id);
+    if (token !== tokens[i]) return;
+    people[i] = p;
+    $("#q" + i).value = `${p.name} (${p.id})`;
+    $(`.clear[data-i="${i}"]`).hidden = false;
+    refresh();
+  } catch (e) {
+    if (token !== tokens[i]) return;
+    errors[i] = e instanceof TypeError ? "Could not reach the WCA website. Check your connection and try again." : e.message;
+  }
+  loading[i] = ""; showStatus();
+}
+
+document.querySelectorAll(".clear").forEach(btn => btn.onclick = () => {
+  const i = +btn.dataset.i;
+  tokens[i]++; people[i] = null; loading[i] = errors[i] = "";
+  $("#q" + i).value = ""; btn.hidden = true;
+  showStatus(); refresh();
+});
+
+/* ---------- search with suggestions ---------- */
+document.querySelectorAll(".search").forEach((box, i) => {
+  const input = box.querySelector("input"), list = box.querySelector(".sugg");
+  let items = [], active = 0, timer, abort;
+  const close = () => { list.hidden = true; clearTimeout(timer); abort?.abort(); };
+  const note = msg => { items = []; list.innerHTML = `<div class="note">${esc(msg)}</div>`; list.hidden = false; };
+  const paint = () => {
+    list.innerHTML = items.map((p, n) => `<div class="${n === active ? "on" : ""}" data-n="${n}"><span>${esc(p.name)}</span><small>${esc(p.wca_id)} · ${esc(country(p.country_iso2))}</small></div>`).join("");
+    list.hidden = false;
+    list.querySelector(".on")?.scrollIntoView({ block: "nearest" });
+  };
+  const pick = n => { const p = items[n]; if (!p) return; close(); input.value = p.name; input.blur(); choose(i, p.wca_id); };
+
+  input.addEventListener("input", () => {
+    close(); items = [];
+    const q = input.value.trim();
+    if (q.length < 2) return;
+    timer = setTimeout(async () => {
+      abort = new AbortController();
+      note("Searching…");
+      try {
+        const data = await getJSON(`/search/persons?q=${encodeURIComponent(q)}`, abort.signal);
+        items = data.result.map(p => ({ ...p, wca_id: p.wca_id || p.id })).slice(0, 20);
+        active = 0;
+        items.length ? paint() : note("No competitors found.");
+      } catch (e) { if (e.name !== "AbortError") note("Search failed. Try again."); }
+    }, 220);
+  });
+  input.addEventListener("keydown", e => {
+    if (e.key === "Escape") return close();
+    if (e.key === "Enter") {
+      const q = input.value.trim().toUpperCase();
+      if (/^\d{4}[A-Z]{4}\d{2}$/.test(q)) { close(); input.blur(); choose(i, q); }
+      else if (!list.hidden) pick(active);
+      return;
+    }
+    if (!items.length || (e.key !== "ArrowDown" && e.key !== "ArrowUp")) return;
+    e.preventDefault();
+    active = (active + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
+    paint();
+  });
+  input.addEventListener("focus", () => input.select());
+  input.addEventListener("blur", close);
+  list.addEventListener("pointerdown", e => e.preventDefault());   // keep focus while clicking
+  list.addEventListener("click", e => { const row = e.target.closest("[data-n]"); if (row) pick(+row.dataset.n); });
+});
+
+// Shareable links: page.html#2003SEAR02 or #ID1,ID2
+location.hash.slice(1).split(",").slice(0, 2).forEach((id, i) => {
+  if (/^\d{4}[A-Za-z]{4}\d{2}$/.test(id)) choose(i, id.toUpperCase());
+});
+</script>
+</body>
+</html>
