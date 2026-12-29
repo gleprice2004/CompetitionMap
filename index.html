@@ -6,8 +6,20 @@
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <title>Cuber Travel Map</title>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script>
+  // Apply the saved (or system) theme before the page paints.
+  let saved; try { saved = localStorage.getItem("theme"); } catch {}
+  document.documentElement.dataset.theme = saved || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+</script>
 <style>
-  :root { --ink:#1c2430; --muted:#6b7686; --line:#e3e7ee; --bg:#f6f7f9; --card:#fff; --a:#2563eb; --b:#e8590c; }
+  :root { color-scheme:light; --ink:#1c2430; --muted:#6b7686; --line:#e3e7ee; --bg:#f6f7f9; --card:#fff; --a:#2563eb; --b:#e8590c;
+    --hover:#f0f3f8; --pick:#eef3ff; --track:#dfe4ec; --tick:#aab3c0; --minor:#cfd5de; --link:#2563eb; --mapbg:#eef1f5; --overlay:rgba(255,255,255,.96); }
+  :root[data-theme=dark] { color-scheme:dark; --ink:#e6e9ef; --muted:#98a2b3; --line:#2c3442; --bg:#0f131a; --card:#171c25;
+    --hover:#232a36; --pick:#22304a; --track:#2c3442; --tick:#5a6577; --minor:#394253; --link:#7aa7ff; --mapbg:#12161d; --overlay:rgba(23,28,37,.95); }
+  [data-theme=dark] .leaflet-tile-pane { filter:invert(1) grayscale(1) brightness(.85) contrast(.9) !important; }
+  [data-theme=dark] .leaflet-bar a, [data-theme=dark] .leaflet-control-attribution, [data-theme=dark] .leaflet-tooltip { background:var(--card); color:var(--ink); border-color:var(--line); }
+  [data-theme=dark] .leaflet-tooltip::before { display:none; }
+  header { display:flex; justify-content:space-between; gap:12px; align-items:flex-start; }
   * { box-sizing:border-box; }
   [hidden] { display:none !important; }
   body { margin:0; font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; color:var(--ink); background:var(--bg); }
@@ -16,35 +28,37 @@
   .sub { color:var(--muted); margin:0 0 16px; }
   .panel { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; margin-bottom:12px; }
   button, input { font:inherit; color:inherit; }
-  button { border:1px solid var(--line); background:#fff; border-radius:8px; padding:6px 12px; cursor:pointer; }
-  button:hover { background:#f0f3f8; }
-  a { color:var(--a); }
+  button { border:1px solid var(--line); background:var(--card); border-radius:8px; padding:6px 12px; cursor:pointer; }
+  button:hover { background:var(--hover); }
+  a, .leaflet-container a { color:var(--link); }
+  input[type=number], .search input { background:var(--card); }
 
   .searches { display:flex; gap:12px; flex-wrap:wrap; }
   .search { position:relative; flex:1 1 280px; }
   .search input { width:100%; padding:10px 34px 10px 14px; border:2px solid var(--line); border-radius:10px; outline:none; }
   .search input:focus { border-color:var(--c); }
   .search .clear { position:absolute; right:6px; top:6px; border:0; background:none; padding:4px 8px; color:var(--muted); }
-  .sugg { position:absolute; z-index:2000; left:0; right:0; top:calc(100% + 4px); background:#fff; border:1px solid var(--line); border-radius:10px; box-shadow:0 10px 30px rgba(20,30,50,.14); max-height:320px; overflow:auto; }
+  .sugg { position:absolute; z-index:2000; left:0; right:0; top:calc(100% + 4px); background:var(--card); border:1px solid var(--line); border-radius:10px; box-shadow:0 10px 30px rgba(20,30,50,.14); max-height:320px; overflow:auto; }
   .sugg div { padding:8px 14px; cursor:pointer; display:flex; justify-content:space-between; gap:10px; }
-  .sugg div.on { background:#eef3ff; }
+  .sugg div.on { background:var(--pick); }
   .sugg small { color:var(--muted); white-space:nowrap; }
   .sugg .note { cursor:default; color:var(--muted); }
 
   .controls { display:flex; flex-wrap:wrap; gap:10px 18px; align-items:center; margin-bottom:8px; }
-  #play { min-width:92px; background:var(--ink); color:#fff; border-color:var(--ink); font-weight:600; }
+  #play:hover { background:var(--ink); opacity:.85; }
+  #play { min-width:92px; background:var(--ink); color:var(--card); border-color:var(--ink); font-weight:600; }
   #date { font-size:18px; font-weight:650; min-width:150px; font-variant-numeric:tabular-nums; }
   .controls label { display:flex; gap:6px; align-items:center; color:var(--muted); }
   #speedNum { width:72px; padding:4px 6px; border:1px solid var(--line); border-radius:6px; }
   #timeline { position:relative; height:74px; cursor:pointer; touch-action:none; user-select:none; outline-offset:2px; }
   #timeline svg { display:block; width:100%; height:100%; overflow:visible; }
-  #tip { position:absolute; bottom:100%; transform:translateX(-50%); background:var(--ink); color:#fff; padding:4px 8px; border-radius:6px; font-size:12px; white-space:nowrap; pointer-events:none; z-index:1500; }
+  #tip { position:absolute; bottom:100%; transform:translateX(-50%); background:var(--ink); color:var(--card); padding:4px 8px; border-radius:6px; font-size:12px; white-space:nowrap; pointer-events:none; z-index:1500; }
 
   .mapwrap { position:relative; border:1px solid var(--line); border-radius:12px; overflow:hidden; margin-bottom:12px; }
-  #map { height:min(68vh,640px); min-height:420px; background:#eef1f5; }
+  #map { height:min(68vh,640px); min-height:420px; background:var(--mapbg); }
   .leaflet-tile-pane { filter:grayscale(1) brightness(1.06) contrast(.92); }
   #cards { position:absolute; z-index:1000; top:10px; right:10px; width:290px; max-height:calc(100% - 40px); overflow:auto; display:flex; flex-direction:column; gap:8px; }
-  .card { background:rgba(255,255,255,.96); border:1px solid var(--line); border-top:4px solid var(--c); border-radius:10px; padding:10px 12px; box-shadow:0 6px 20px rgba(20,30,50,.12); }
+  .card { background:var(--overlay); border:1px solid var(--line); border-top:4px solid var(--c); border-radius:10px; padding:10px 12px; box-shadow:0 6px 20px rgba(20,30,50,.12); }
   .card h3 { margin:0; font-size:14px; }
   .card .meta { color:var(--muted); font-size:12px; }
   .card table { width:100%; border-collapse:collapse; margin-top:6px; font-size:12px; font-variant-numeric:tabular-nums; }
@@ -70,8 +84,13 @@
 </head>
 <body>
 <main>
-  <h1>Cuber Travel Map</h1>
-  <p class="sub">Search a WCA competitor and replay their journey from competition to competition.</p>
+  <header>
+    <div>
+      <h1>Cuber Travel Map</h1>
+      <p class="sub">Search a WCA competitor and replay their journey from competition to competition.</p>
+    </div>
+    <button id="theme"></button>
+  </header>
 
   <section class="panel">
     <div class="searches">
@@ -95,8 +114,10 @@
         <button id="play">▶ Play</button>
         <button id="restart" title="Back to the first competition">⏮</button>
         <span id="date"></span>
-        <label>Speed <input id="speed" type="range" min="0" max="1000"> <input id="speedNum" type="number" min="1" max="2000"> days/sec</label>
+        <label>Speed <input id="speed" type="range" min="0" max="1000"> <input id="speedNum" type="number" step="any"> <span id="unit">days/sec</span></label>
+        <label title="Give every competition the same amount of time, however far apart they were"><input id="even" type="checkbox"> Even spacing</label>
         <label><input id="skip" type="checkbox" checked> Skip long gaps</label>
+        <label><input id="info" type="checkbox" checked> Comp info</label>
         <label><input id="follow" type="checkbox" checked> Camera follows</label>
         <button id="fit">Show whole journey</button>
         <button id="units">km</button>
@@ -126,6 +147,8 @@ const COLORS = ["#2563eb", "#e8590c"];
 const HOP_SECONDS = 1.2;          // screen time of one flight
 const LINGER_SECONDS = 1.0;       // pause after arriving before a gap is fast-forwarded
 const SKIP_FACTOR = 15;           // how much faster quiet stretches play
+// "dates": the timeline is in days. "even": it is in competition dates, each one unit apart.
+const SPEEDS = { dates: { min: 1, max: 2000, unit: "days/sec" }, even: { min: .2, max: 15, unit: "comps/sec" } };
 const EVENTS = { "333":"3x3","222":"2x2","444":"4x4","555":"5x5","666":"6x6","777":"7x7","333bf":"3x3 BLD","333fm":"FMC","333oh":"OH","333ft":"Feet","clock":"Clock","minx":"Megaminx","pyram":"Pyraminx","skewb":"Skewb","sq1":"Square-1","444bf":"4x4 BLD","555bf":"5x5 BLD","333mbf":"Multi-BLD","333mbo":"Multi (old)","magic":"Magic","mmagic":"M. Magic" };
 const ROUND_ORDER = { "0":0, h:0, "1":1, d:1, "2":2, e:2, "3":3, g:3, b:4, c:5, f:5 };
 
@@ -222,17 +245,45 @@ function prepare(person) {
 const people = [null, null];
 let map, layers = [null, null];
 let t = 0, start = 0, end = 1, speed = 30, playing = false, last = 0, miles = false;
+let mode = "dates", dates = [], evenSpeed = .75, renderer, dark = document.documentElement.dataset.theme === "dark";
+
+const dayAtTime = time => {
+  if (mode === "dates") return time;
+  const i = Math.max(0, Math.min(dates.length - 1, Math.floor(time))), next = dates[i + 1] ?? dates[i];
+  return dates[i] + (next - dates[i]) * Math.max(0, Math.min(1, time - i));
+};
+const timeOfDay = day => {
+  if (mode === "dates") return day;
+  let i = 0;
+  while (i < dates.length - 1 && dates[i + 1] <= day) i++;
+  const next = dates[i + 1];
+  return i + (next ? Math.max(0, day - dates[i]) / (next - dates[i]) : 0);
+};
+// c.at is where a competition sits on the current timeline.
+function setTimes() {
+  const present = people.filter(Boolean);
+  dates = [...new Set(present.flatMap(p => p.route.map(c => c.day)))].sort((a, b) => a - b);
+  present.forEach(p => p.route.forEach(c => c.at = mode === "even" ? dates.indexOf(c.day) : c.day));
+  start = mode === "even" ? 0 : dates[0];
+  end = mode === "even" ? dates.length - 1 : dates.at(-1);
+  if (end === start) end = start + 1;
+}
 
 function initMap() {
   if (map) return;
-  map = L.map("map", { preferCanvas: true, zoomSnap: .25 }).setView([20, 0], 2);
+  renderer = L.canvas({ padding: .5 });
+  map = L.map("map", { renderer, zoomSnap: 0, zoomDelta: .5 }).setView([20, 0], 2);
   L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
     maxZoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
   }).addTo(map);
   // If the user drags or zooms, stop moving the camera for them.
-  map.on("dragstart", () => $("#follow").checked = false);
-  map.getContainer().addEventListener("wheel", () => $("#follow").checked = false, { passive: true });
+  const release = () => { $("#follow").checked = false; stopGlide(); };
+  map.on("dragstart", release);
+  for (const type of ["wheel", "dblclick", "touchstart"]) map.getContainer().addEventListener(type, release, { passive: true, capture: true });
+  map.zoomControl.getContainer().addEventListener("click", release, true);
 }
+
+const dotFill = () => dark ? "#171c25" : "#fff";
 
 function buildLayers(i) {
   layers[i]?.group.remove();
@@ -241,8 +292,8 @@ function buildLayers(i) {
   if (!p) return;
   const color = COLORS[i], group = L.layerGroup().addTo(map);
   const lines = p.legs.map(pts => pts && L.polyline(copies(pts), { color, weight: 2.5, opacity: .7, interactive: false }));
-  const dots = p.route.map(c => L.featureGroup(COPIES.map(d => L.circleMarker(shifted(c.ll, d), { radius: 4.5, color, weight: 2, fillColor: "#fff", fillOpacity: 1 })
-    .bindTooltip(`${esc(c.name)}<br>${fmtDay(c.day)}`))).on("click", () => jump(c.day)));
+  const dots = p.route.map(c => L.featureGroup(COPIES.map(d => L.circleMarker(shifted(c.ll, d), { radius: 4.5, color, weight: 2, fillColor: dotFill(), fillOpacity: 1 })
+    .bindTooltip(`${esc(c.name)}<br>${fmtDay(c.day)}`))).on("click", () => jump(c.at)));
   const partial = L.polyline([], { color, weight: 3.5, interactive: false }).addTo(group);
   const head = L.featureGroup(COPIES.map(() => L.circleMarker(p.route[0].ll, { radius: 8, color: "#fff", weight: 3, fillColor: color, fillOpacity: 1 })
     .bindTooltip(esc(p.name))));
@@ -253,12 +304,12 @@ function buildLayers(i) {
 function position(p, time) {
   const route = p.route;
   let lo = -1, hi = route.length - 1;
-  while (lo < hi) { const mid = (lo + hi + 1) >> 1; route[mid].day <= time ? lo = mid : hi = mid - 1; }
+  while (lo < hi) { const mid = (lo + hi + 1) >> 1; route[mid].at <= time ? lo = mid : hi = mid - 1; }
   const next = route[lo + 1];
   let f = 0;
   if (lo >= 0 && next) {
-    const depart = Math.max(next.day - speed * HOP_SECONDS, route[lo].day);
-    if (time > depart) f = (time - depart) / (next.day - depart);
+    const depart = Math.max(next.at - speed * HOP_SECONDS, route[lo].at);
+    if (time > depart) f = (time - depart) / (next.at - depart);
   }
   return { k: lo, f };
 }
@@ -268,7 +319,6 @@ let cardKey = "";
 
 function render() {
   const following = $("#follow").checked;
-  let newLeg = false;
   const focus = [];
   const state = people.map((p, i) => {
     if (!p) return null;
@@ -288,38 +338,62 @@ function render() {
     } else {
       l.partial.setLatLngs([]);
       focus.push(at);
+      if (k > 0) focus.push(p.route[k - 1].ll);
     }
     l.head.getLayers().forEach((m, c) => m.setLatLng(shifted(at, COPIES[c])));
     if (!map.hasLayer(l.head)) l.group.addLayer(l.head);
     l.head.eachLayer(m => m._map && m.bringToFront());
-    const leg = `${k}:${f > 0}`;
-    if (leg !== l.leg) { l.leg = leg; newLeg = true; }
     return { k, f };
   });
 
-  if (following && newLeg && focus.length) moveCamera(focus.map(ll => near(ll, focus[0][1])));
+  if (following && focus.length) moveCamera(focus.map(ll => near(ll, focus[0][1])));
   const key = state.map(s => s ? s.k : "-").join() + miles;
   if (key !== cardKey) { cardKey = key; renderCards(state); renderStats(state); }
-  $("#date").textContent = fmtDay(t);
+  $("#date").textContent = fmtDay(shownDay());
   drawPlayhead();
 }
 
+const cardsShown = () => window.innerWidth > 700 && $("#info").checked;
+
+// One continuous glide toward a moving target. Restarting Leaflet's flyTo on every hop
+// left the lines drawn for a different zoom than the map, which made them jump.
+let goal = null, glideId = 0, glideLast = 0, tilesAt = 0;
 function moveCamera(points) {
-  const b = L.latLngBounds(points);
-  const wide = window.innerWidth > 700;
-  const pad = { paddingTopLeft: [40, 40], paddingBottomRight: [wide ? 340 : 40, 40], maxZoom: 7 };
-  const want = map.getBoundsZoom(b.pad(.2), false, L.point(wide ? 380 : 80, 80));
-  const visible = map.getBounds().pad(-.12).contains(b);
-  if (!visible || Math.min(want, 7) - map.getZoom() > 2) map.flyToBounds(b, { ...pad, duration: .8 });
+  const b = L.latLngBounds(points), side = cardsShown() ? 320 : 0;
+  const zoom = Math.max(1, Math.min(6, map.getBoundsZoom(b, false, L.point(side + 100, 120))));
+  const mid = map.project(b.getCenter(), zoom).add([side / 2, 0]);   // leave room for the cards
+  goal = { center: map.unproject(mid, zoom), zoom };
+  if (!glideId) { map.stop(); glideLast = performance.now(); glideId = requestAnimationFrame(glide); }
+}
+function glide(now) {
+  const dt = Math.min(.05, Math.max(0, (now - glideLast) / 1000));
+  glideLast = now;
+  const z = map.getZoom(), c = map.project(map.getCenter(), 0), target = map.project(goal.center, 0);
+  const done = Math.abs(goal.zoom - z) < .01 && c.distanceTo(target) * 2 ** z < 1;
+  const ease = rate => done ? 1 : 1 - Math.exp(-dt * rate);
+  // Zoom out quickly so the traveller stays in view, and back in gently.
+  const zoom = z + (goal.zoom - z) * ease(goal.zoom < z ? 4.5 : 2);
+  const center = map.unproject(c.add(target.subtract(c).multiplyBy(ease(3.5))), 0);
+  map._move(center, zoom, { flyTo: true });
+  renderer._onZoomEnd();   // re-project every line for this exact frame
+  renderer._reset();
+  if (done || now - tilesAt > 250) { tilesAt = now; map._moveEnd(true); }
+  glideId = done ? 0 : requestAnimationFrame(glide);
+}
+function stopGlide() {
+  if (!glideId) return;
+  cancelAnimationFrame(glideId);
+  glideId = 0;
+  map._moveEnd(true);
 }
 
 function fitAll() {
+  stopGlide();
   const routes = people.filter(Boolean).map(p => p.route.map(c => c.ll));
   const mean = r => r.reduce((sum, ll) => sum + ll[1], 0) / r.length;
   // Move the second route onto the same world copy as the first.
   const pts = routes.flatMap(r => r.map(ll => shifted(ll, Math.round((mean(routes[0]) - mean(r)) / 360) * 360)));
-  const wide = window.innerWidth > 700;
-  if (pts.length) map.fitBounds(L.latLngBounds(pts), { paddingTopLeft: [30, 30], paddingBottomRight: [wide ? 320 : 30, 30], maxZoom: 9, animate: false });
+  if (pts.length) map.fitBounds(L.latLngBounds(pts), { paddingTopLeft: [30, 30], paddingBottomRight: [cardsShown() ? 320 : 30, 30], maxZoom: 9, animate: false });
 }
 
 /* ---------- results formatting ---------- */
@@ -411,7 +485,7 @@ function renderStats(state) {
 
   if (people[0] && people[1]) {
     const other = new Set(people[1].route.map(c => c.id));
-    const shared = people[0].route.filter(c => other.has(c.id) && c.day <= t);
+    const shared = people[0].route.filter(c => other.has(c.id) && c.at <= t);
     $("#together").innerHTML = `<div class="panel"><b>${shared.length}</b> competition(s) attended together so far${shared.length ? `; most recent: ${esc(shared.at(-1).name)}` : ""}.</div>`;
   } else $("#together").innerHTML = "";
 }
@@ -421,9 +495,25 @@ const svg = $("#timeline svg");
 const PAD = 14;
 let width = 0;
 const xOf = day => PAD + (day - start) / (end - start) * (width - 2 * PAD);
-const dayAt = x => start + Math.max(0, Math.min(1, (x - PAD) / (width - 2 * PAD))) * (end - start);
+const timeAt = x => start + Math.max(0, Math.min(1, (x - PAD) / (width - 2 * PAD))) * (end - start);
+
+function label(x, text, bold) {
+  return `<line x1="${x}" x2="${x}" y1="30" y2="50" style="stroke:var(--tick)"/><text x="${x}" y="65" text-anchor="middle" font-size="11" style="fill:var(--muted)" ${bold ? 'font-weight="700"' : ""}>${text}</text>`;
+}
+// Even spacing: label the first competition of each year (or month, within a single year).
+function evenTicks() {
+  const oneYear = fmtDay(dates[0], { year:"numeric" }) === fmtDay(dates.at(-1), { year:"numeric" });
+  let prev = "", lastX = -99, out = "";
+  dates.forEach((d, i) => {
+    const text = fmtDay(d, oneYear ? { month:"short" } : { year:"numeric" });
+    if (text !== prev && xOf(i) - lastX >= 40) { out += label(xOf(i), text, !oneYear); lastX = xOf(i); }
+    prev = text;
+  });
+  return out;
+}
 
 function ticks() {
+  if (mode === "even") return evenTicks();
   // Choose label spacing from the pixel width available per month.
   const months = (end - start) / 30.44, pxPerMonth = (width - 2 * PAD) / months;
   const labelEvery = [1, 2, 3, 6, 12, 24, 60].find(n => n * pxPerMonth >= 52) || 120;
@@ -437,10 +527,9 @@ function ticks() {
     if (day >= start) {
       const x = xOf(day);
       if (index % labelEvery === 0) {
-        const label = m === 0 ? y : fmtDay(day, { month:"short" });
-        out += `<line x1="${x}" x2="${x}" y1="30" y2="50" stroke="#aab3c0"/><text x="${x}" y="65" text-anchor="middle" font-size="11" fill="#6b7686" ${m === 0 ? 'font-weight="700"' : ""}>${label}</text>`;
+        out += label(x, m === 0 ? y : fmtDay(day, { month:"short" }), m === 0);
       } else if (index % minorEvery === 0 && minorEvery * pxPerMonth >= 4) {
-        out += `<line x1="${x}" x2="${x}" y1="36" y2="44" stroke="#cfd5de"/>`;
+        out += `<line x1="${x}" x2="${x}" y1="36" y2="44" style="stroke:var(--minor)"/>`;
       }
     }
     if (++m > 11) { m = 0; y++; }
@@ -452,11 +541,11 @@ function drawTimeline() {
   width = $("#timeline").clientWidth;
   if (!width) return;
   const marks = people.map((p, i) => !p ? "" : p.route.map(c =>
-    `<circle cx="${xOf(c.day)}" cy="${i ? 50 : (people[1] ? 30 : 40)}" r="3.5" fill="${COLORS[i]}" opacity=".75"/>`).join("")).join("");
-  svg.innerHTML = `<rect x="${PAD}" y="38" width="${width - 2 * PAD}" height="4" rx="2" fill="#dfe4ec"/>
-    <rect id="done" x="${PAD}" y="38" height="4" rx="2" width="0" fill="#1c2430"/>
+    `<circle cx="${xOf(c.at)}" cy="${i ? 50 : (people[1] ? 30 : 40)}" r="3.5" fill="${COLORS[i]}" opacity=".75"/>`).join("")).join("");
+  svg.innerHTML = `<rect x="${PAD}" y="38" width="${width - 2 * PAD}" height="4" rx="2" style="fill:var(--track)"/>
+    <rect id="done" x="${PAD}" y="38" height="4" rx="2" width="0" style="fill:var(--ink)"/>
     ${ticks()}${marks}
-    <g id="head"><line y1="16" y2="54" stroke="#1c2430" stroke-width="2"/><circle cy="16" r="7" fill="#1c2430"/></g>`;
+    <g id="head"><line y1="16" y2="54" style="stroke:var(--ink)" stroke-width="2"/><circle cy="16" r="7" style="fill:var(--ink)"/></g>`;
   drawPlayhead();
 }
 
@@ -467,31 +556,36 @@ function drawPlayhead() {
   head.setAttribute("transform", `translate(${x},0)`);
   svg.querySelector("#done").setAttribute("width", Math.max(0, x - PAD));
   const tl = $("#timeline");
-  tl.setAttribute("aria-valuetext", fmtDay(t));
+  tl.setAttribute("aria-valuetext", fmtDay(shownDay()));
   tl.setAttribute("aria-valuemin", start); tl.setAttribute("aria-valuemax", end); tl.setAttribute("aria-valuenow", Math.floor(t));
 }
 
-function jump(day) { t = Math.max(start, Math.min(end, day)); cardKey = ""; render(); }
+// With even spacing, show the date of the last competition reached rather than a date in between.
+const shownDay = () => mode === "even" ? dates[Math.max(0, Math.min(dates.length - 1, Math.floor(t + 1e-6)))] : t;
+function jump(time) { t = Math.max(start, Math.min(end, time)); cardKey = ""; render(); }
 
 const timeline = $("#timeline");
 let dragging = false;
+const nearest = (x, within) => {
+  let found = null;
+  for (const p of people) for (const c of p?.route || []) {
+    const d = Math.abs(xOf(c.at) - x);
+    if (d < within) { within = d; found = c; }
+  }
+  return found;
+};
 function scrub(e) {
   const x = e.clientX - timeline.getBoundingClientRect().left;
   // Snap to a competition marker when the pointer is very close to one.
-  let day = dayAt(x), near = 6;
-  for (const p of people) for (const c of p?.route || []) {
-    const d = Math.abs(xOf(c.day) - x);
-    if (d < near) { near = d; day = c.day; }
-  }
-  jump(day);
+  jump(nearest(x, 6)?.at ?? timeAt(x));
 }
 timeline.addEventListener("pointerdown", e => { dragging = true; timeline.setPointerCapture(e.pointerId); scrub(e); });
 timeline.addEventListener("pointerup", () => dragging = false);
 timeline.addEventListener("pointercancel", () => dragging = false);
 timeline.addEventListener("pointermove", e => {
   if (dragging) scrub(e);
-  const x = e.clientX - timeline.getBoundingClientRect().left, day = dayAt(x);
-  const hit = people.flatMap(p => p?.route || []).find(c => Math.abs(xOf(c.day) - x) < 6);
+  const x = e.clientX - timeline.getBoundingClientRect().left, day = dayAtTime(timeAt(x));
+  const hit = nearest(x, 6);
   const tip = $("#tip");
   tip.textContent = hit ? `${hit.name} · ${fmtDay(hit.day)}` : fmtDay(day);
   tip.style.left = Math.max(100, Math.min(width - 100, x)) + "px";
@@ -499,7 +593,7 @@ timeline.addEventListener("pointermove", e => {
 });
 timeline.addEventListener("pointerleave", () => $("#tip").hidden = true);
 timeline.addEventListener("keydown", e => {
-  const step = e.shiftKey ? 30 : 7;
+  const step = mode === "even" ? (e.shiftKey ? 5 : 1) : (e.shiftKey ? 30 : 7);
   if (e.key === "ArrowLeft") jump(t - step);
   else if (e.key === "ArrowRight") jump(t + step);
   else if (e.key === "Home") jump(start);
@@ -522,9 +616,9 @@ function quietUntil() {
   for (const p of people) {
     if (!p) continue;
     const { k } = position(p, t);
-    if (k >= 0 && t - p.route[k].day < speed * LINGER_SECONDS) return t;
+    if (k >= 0 && t - p.route[k].at < speed * LINGER_SECONDS) return t;
     const next = p.route[k + 1];
-    if (next) resume = Math.min(resume, next.day - speed * HOP_SECONDS);
+    if (next) resume = Math.min(resume, next.at - speed * HOP_SECONDS);
   }
   return Math.max(t, resume);
 }
@@ -535,7 +629,7 @@ function frame(now) {
   cancelAnimationFrame(frameId);
   const dt = Math.min(.1, Math.max(0, (now - last) / 1000));
   last = now;
-  const quiet = $("#skip").checked ? quietUntil() : t;
+  const quiet = mode === "dates" && $("#skip").checked ? quietUntil() : t;
   t = quiet > t ? Math.min(quiet, t + dt * speed * SKIP_FACTOR) : t + dt * speed;
   if (t >= end) { t = end; setPlaying(false); }
   render();
@@ -543,15 +637,40 @@ function frame(now) {
 }
 
 function setSpeed(v) {
-  speed = Math.max(1, Math.min(2000, Math.round(v) || 1));
+  const { min, max, unit } = SPEEDS[mode];
+  speed = Math.max(min, Math.min(max, +v || min));
+  speed = mode === "dates" ? Math.round(speed) : Math.round(speed * 100) / 100;
+  if (mode === "even") evenSpeed = speed;
   $("#speedNum").value = speed;
-  $("#speed").value = Math.log(speed) / Math.log(2000) * 1000;   // log scale: fine control at slow speeds
+  $("#speed").value = Math.log(speed / min) / Math.log(max / min) * 1000;   // log scale: fine control at slow speeds
+  $("#unit").textContent = unit;
 }
+const defaultSpeed = () => mode === "even" ? evenSpeed : (end - start) / 60;   // by date: whole career in about a minute
 
 $("#play").onclick = () => { if (!playing && t >= end) jump(start); setPlaying(!playing); };
 $("#restart").onclick = () => jump(start);
-$("#speed").oninput = e => setSpeed(2000 ** (e.target.value / 1000));
-$("#speedNum").onchange = e => setSpeed(+e.target.value);
+$("#speed").oninput = e => { const { min, max } = SPEEDS[mode]; setSpeed(min * (max / min) ** (e.target.value / 1000)); render(); };
+$("#speedNum").onchange = e => { setSpeed(e.target.value); render(); };
+$("#even").onchange = e => {
+  const day = dayAtTime(t);
+  mode = e.target.checked ? "even" : "dates";
+  $("#skip").disabled = e.target.checked;
+  if (!people.some(Boolean)) return;
+  setTimes();
+  setSpeed(defaultSpeed());
+  drawTimeline();
+  jump(timeOfDay(day));
+};
+$("#info").onchange = e => { $("#cards").hidden = !e.target.checked; if (map) render(); };
+function paintThemeButton() { $("#theme").textContent = dark ? "☀️ Light" : "🌙 Dark"; }
+$("#theme").onclick = () => {
+  dark = !dark;
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  try { localStorage.setItem("theme", dark ? "dark" : "light"); } catch {}
+  paintThemeButton();
+  layers.forEach(l => l?.dots.forEach(d => d.setStyle({ fillColor: dotFill() })));
+};
+paintThemeButton();
 $("#fit").onclick = () => { $("#follow").checked = false; fitAll(); };
 $("#units").onclick = e => { miles = !miles; e.target.textContent = miles ? "mi" : "km"; render(); };
 document.addEventListener("keydown", e => {
@@ -572,12 +691,11 @@ function refresh() {
   if (!present.length) return;
   initMap();
   map.invalidateSize();
-  start = Math.min(...present.map(p => p.route[0].day));
-  end = Math.max(...present.map(p => p.route.at(-1).day));
-  if (end === start) end = start + 1;
+  stopGlide();
+  setTimes();
   people.forEach((p, i) => { if (p) prepare(p); buildLayers(i); });
   t = start; cardKey = "";
-  setSpeed((end - start) / 60);      // whole career in about a minute by default
+  setSpeed(defaultSpeed());
   $("#follow").checked = true;
   fitAll();
   drawTimeline();
@@ -654,6 +772,8 @@ document.querySelectorAll(".search").forEach((box, i) => {
   list.addEventListener("pointerdown", e => e.preventDefault());   // keep focus while clicking
   list.addEventListener("click", e => { const row = e.target.closest("[data-n]"); if (row) pick(+row.dataset.n); });
 });
+
+$("#even").checked = false; $("#info").checked = true; $("#skip").disabled = false;
 
 // Shareable links: page.html#2003SEAR02 or #ID1,ID2
 location.hash.slice(1).split(",").slice(0, 2).forEach((id, i) => {
