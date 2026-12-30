@@ -80,6 +80,12 @@
     #cards { position:static; width:auto; max-height:none; padding:8px; }
     #map { height:56vh; min-height:320px; }
   }
+  #homeList { flex-basis:100%; display:flex; flex-direction:column; gap:6px; }
+  #homeList:empty { display:none; }
+  .home-row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+  .home-row b { min-width:160px; }
+  .home-row input { width:76px; padding:4px 6px; border:1px solid var(--line); border-radius:6px; background:var(--card); }
+  .home-pin { font-size:26px; line-height:28px; text-align:center; }
 </style>
 </head>
 <body>
@@ -124,9 +130,8 @@
                 <label><input id="homeOn" type="checkbox"> Return home</label>
       </div>
       <div class="controls" id="homeBox" hidden>
-        <label>Living here from <input id="homeYear" type="number" placeholder="year" style="width:80px"></label>
-        <button id="homePick">📍 Pick on map</button>
-        <span id="homeList"></span>
+        <div id="homeList"></div>
+        <button id="homePick">➕ Add location</button>
       </div>
       <div id="timeline" tabindex="0" role="slider" aria-label="Timeline date">
         <svg></svg>
@@ -250,8 +255,7 @@ function prepare(person) {
   const stops = [];
   person.route.forEach((c, i) => {
     const year = +c.start_date.slice(0, 4), next = person.route[i + 1];
-    const h = on && homes.filter(h => h.year <= year).pop();
-    const home = extra => ({ latitude_degrees: h.lat, longitude_degrees: h.lng, isHome: true, ...extra });
+    const h = on && homes.filter(h => h.from <= year && year <= h.to).sort((a, b) => a.from - b.from).pop();    const home = extra => ({ latitude_degrees: h.lat, longitude_degrees: h.lng, isHome: true, ...extra });
     if (h && i === 0) stops.push(home({ n: -1, next: c }));
     c.n = i; stops.push(c);
     if (h && (!next || goesHome(c, next, h))) stops.push(home({ n: i, prev: c, next }));
@@ -339,8 +343,11 @@ function buildLayers(i) {
   const partial = L.polyline([], { color, weight: 3.5, interactive: false }).addTo(group);
   const head = L.featureGroup(COPIES.map(() => L.circleMarker(p.route[0].ll, { radius: 8, color: "#fff", weight: 3, fillColor: color, fillOpacity: 1 })
     .bindTooltip(esc(p.name))));
-    p.stops.filter(s => s.isHome).forEach(s => COPIES.forEach(d =>
-    L.circleMarker(shifted(s.ll, d), { radius: 7, color, weight: 3, fillColor: "#facc15", fillOpacity: 1 }).bindTooltip("🏠 Home").addTo(group)));
+    if (i === 0 && $("#homeOn").checked) {
+    const icon = L.divIcon({ html: "📍", className: "home-pin", iconSize: [28, 28], iconAnchor: [14, 26] });
+    homes.forEach(h => COPIES.forEach(d => L.marker(shifted([h.lat, h.lng], d), { icon })
+      .bindTooltip(`${h.from}–${h.to}`, { permanent: true, direction: "top", offset: [0, -24] }).addTo(group)));
+  }
   layers[i] = { group, lines, dots, partial, head, shown: 0, seen: 0, leg: null };
 }
 
@@ -723,31 +730,50 @@ $("#units").onclick = e => { miles = !miles; e.target.textContent = miles ? "mi"
 document.addEventListener("keydown", e => {
   if (e.code === "Space" && !$("#viewer").hidden && !/INPUT|BUTTON|SUMMARY|A/.test(e.target.tagName)) { e.preventDefault(); $("#play").click(); }
 });
-/* ---------- home cities (kept in memory only) ---------- */
-let homes = [];   // { year, lat, lng }
+/* ---------- home locations (kept in memory only) ---------- */
+let homes = [];   // { from, to, lat, lng, name }
 
-function paintHomes() {
-  $("#homeList").innerHTML = homes.map((h, i) =>
-    `<button data-home="${i}" title="Remove">${h.year} → ${h.lat.toFixed(1)}, ${h.lng.toFixed(1)} ✕</button>`).join(" ");
+// Name a pin after the closest competition city, if there is one nearby.
+function placeName(lat, lng) {
+  const here = { latitude_degrees: lat, longitude_degrees: lng };
+  const best = [...people[0].route].sort((a, b) => km(here, a) - km(here, b))[0];
+  return km(here, best) <= HOME_KM ? best.city : `${lat.toFixed(1)}, ${lng.toFixed(1)}`;
 }
-function setHome(e) {
-  const year = +$("#homeYear").value || +people[0].route[0].start_date.slice(0, 4);
+function paintHomes() {
+  $("#homeList").innerHTML = homes.map((h, i) => `<div class="home-row" data-i="${i}">
+    <b>📍 ${esc(h.name)}</b>
+    <input type="number" data-k="from" value="${h.from}" aria-label="From year"> to
+    <input type="number" data-k="to" value="${h.to}" aria-label="To year">
+    <button title="Remove">✕</button></div>`).join("");
+}
+function addHome(e) {
   const { lat, lng } = e.latlng.wrap();
-  homes = [...homes.filter(h => h.year !== year), { year, lat, lng }].sort((a, b) => a.year - b.year);
-  $("#homePick").textContent = "📍 Pick on map";
+  // Start where the last location ended, or at the first year competing.
+  const from = homes.length ? homes.at(-1).to : +people[0].route[0].start_date.slice(0, 4);
+  homes.push({ from, to: Math.max(from, new Date().getFullYear()), lat, lng, name: placeName(lat, lng) });
+  $("#homePick").textContent = "➕ Add location";
   paintHomes();
   refresh();
+  $(`.home-row[data-i="${homes.length - 1}"] [data-k="to"]`).select();
 }
 $("#homeOn").onchange = e => { $("#homeBox").hidden = !e.target.checked; if (people.some(Boolean)) refresh(); };
 $("#homePick").onclick = () => {
   if (!people[0]) return;
-  $("#homePick").textContent = "Now click your city on the map…";
-  map.off("click", setHome).once("click", setHome);
+  $("#homePick").textContent = "Now click where you lived on the map…";
+  map.off("click", addHome).once("click", addHome);
+};
+$("#homeList").onchange = e => {
+  const h = homes[e.target.closest(".home-row").dataset.i], k = e.target.dataset.k;
+  h[k] = +e.target.value || h[k];
+  if (h.to < h.from) h[k === "from" ? "to" : "from"] = h[k];
+  const row = e.target.closest(".home-row");
+  row.querySelector('[data-k="from"]').value = h.from;
+  row.querySelector('[data-k="to"]').value = h.to;
+  refresh();
 };
 $("#homeList").onclick = e => {
-  const b = e.target.closest("[data-home]");
-  if (!b) return;
-  homes.splice(+b.dataset.home, 1);
+  if (!e.target.closest("button")) return;
+  homes.splice(+e.target.closest(".home-row").dataset.i, 1);
   paintHomes();
   refresh();
 };
