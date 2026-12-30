@@ -121,6 +121,12 @@
         <label><input id="follow" type="checkbox" checked> Camera follows</label>
         <button id="fit">Show whole journey</button>
         <button id="units">km</button>
+                <label><input id="homeOn" type="checkbox"> Return home</label>
+      </div>
+      <div class="controls" id="homeBox" hidden>
+        <label>Living here from <input id="homeYear" type="number" placeholder="year" style="width:80px"></label>
+        <button id="homePick">📍 Pick on map</button>
+        <span id="homeList"></span>
       </div>
       <div id="timeline" tabindex="0" role="slider" aria-label="Timeline date">
         <svg></svg>
@@ -229,16 +235,47 @@ const copies = pts => COPIES.map(d => pts.map(p => shifted(p, d)));
 const near = (ll, ref) => shifted(ll, Math.round((ref - ll[1]) / 360) * 360);
 
 // Keep each longitude within 180° of the previous one so Pacific hops take the short way.
+const HOME_KM = 50;   // how far from home still counts as "my home area"
+
+// Do I go home between competition a and the next one, b?
+function goesHome(a, b, h) {
+  const gap = b.day - toDay(a.end_date);
+  if (gap <= 0) return false;   // same day
+  if (gap > 1) return true;     // at least one free day in between
+  const home = { latitude_degrees: h.lat, longitude_degrees: h.lng };
+  return km(home, a) <= HOME_KM || km(home, b) <= HOME_KM;   // next day: stay over only if both are away
+}
 function prepare(person) {
-  let prev, total = 0;
+  const on = person === people[0] && $("#homeOn").checked;
+  const stops = [];
   person.route.forEach((c, i) => {
-    let lng = c.longitude_degrees;
-    if (prev !== undefined) lng += Math.round((prev - lng) / 360) * 360;
-    c.ll = [c.latitude_degrees, lng]; prev = lng;
-    if (i) total += km(person.route[i - 1], c);
-    c.cumKm = total;
+    const year = +c.start_date.slice(0, 4), next = person.route[i + 1];
+    const h = on && homes.filter(h => h.year <= year).pop();
+    const home = extra => ({ latitude_degrees: h.lat, longitude_degrees: h.lng, isHome: true, ...extra });
+    if (h && i === 0) stops.push(home({ n: -1, next: c }));
+    c.n = i; stops.push(c);
+    if (h && (!next || goesHome(c, next, h))) stops.push(home({ n: i, prev: c, next }));
   });
-  person.legs = person.route.map((c, i) => i ? arc(person.route[i - 1].ll, c.ll) : null);
+  let prev, total = 0;
+  stops.forEach((s, i) => {
+    let lng = s.longitude_degrees;
+    if (prev !== undefined) lng += Math.round((prev - lng) / 360) * 360;
+    s.ll = [s.latitude_degrees, lng]; prev = lng;
+    if (i) total += km(stops[i - 1], s);
+    s.cumKm = total;
+  });
+  person.stops = stops;
+  person.legs = stops.map((s, i) => i ? arc(stops[i - 1].ll, s.ll) : null);
+}
+
+// Decide when each arrival home happens (depends on playback speed).
+function placeHomes() {
+  people.forEach(p => p?.stops?.forEach(s => {
+    if (!s.isHome) return;
+    if (!s.prev) { s.at = start; return; }
+    const until = s.next ? s.next.at : end;
+    s.at = s.prev.at + Math.min(speed * (LINGER_SECONDS + HOP_SECONDS), (until - s.prev.at) / 2);
+  }));
 }
 
 /* ---------- state & map ---------- */
@@ -267,6 +304,11 @@ function setTimes() {
   start = mode === "even" ? 0 : dates[0];
   end = mode === "even" ? dates.length - 1 : dates.at(-1);
   if (end === start) end = start + 1;
+    // Leave room for leaving home at the start and getting back at the end.
+  if ($("#homeOn").checked && homes.length && people[0]) {
+    const pad = mode === "even" ? 1 : Math.max(14, Math.round((end - start) / 30));
+    start -= pad; end += pad;
+  }
 }
 
 function initMap() {
@@ -297,12 +339,14 @@ function buildLayers(i) {
   const partial = L.polyline([], { color, weight: 3.5, interactive: false }).addTo(group);
   const head = L.featureGroup(COPIES.map(() => L.circleMarker(p.route[0].ll, { radius: 8, color: "#fff", weight: 3, fillColor: color, fillOpacity: 1 })
     .bindTooltip(esc(p.name))));
-  layers[i] = { group, lines, dots, partial, head, shown: 0, leg: null };
+    p.stops.filter(s => s.isHome).forEach(s => COPIES.forEach(d =>
+    L.circleMarker(shifted(s.ll, d), { radius: 7, color, weight: 3, fillColor: "#facc15", fillOpacity: 1 }).bindTooltip("🏠 Home").addTo(group)));
+  layers[i] = { group, lines, dots, partial, head, shown: 0, seen: 0, leg: null };
 }
 
 // Where is this person at time t? k = last competition reached, f = progress of the flight to k+1.
 function position(p, time) {
-  const route = p.route;
+  const route = p.stops;
   let lo = -1, hi = route.length - 1;
   while (lo < hi) { const mid = (lo + hi + 1) >> 1; route[mid].at <= time ? lo = mid : hi = mid - 1; }
   const next = route[lo + 1];
@@ -322,32 +366,34 @@ function render() {
   const focus = [];
   const state = people.map((p, i) => {
     if (!p) return null;
-    const l = layers[i], { k, f } = position(p, t);
-    const shown = k + 1;
-    for (let j = l.shown; j < shown; j++) { l.lines[j] && l.group.addLayer(l.lines[j]); l.group.addLayer(l.dots[j]); }
-    for (let j = shown; j < l.shown; j++) { l.lines[j] && l.group.removeLayer(l.lines[j]); l.group.removeLayer(l.dots[j]); }
-    l.shown = shown;
-    if (k < 0) { l.partial.setLatLngs([]); l.group.removeLayer(l.head); return { k, f }; }
-    let at = p.route[k].ll;
+    const l = layers[i], { k: stop, f } = position(p, t);
+    const k = stop < 0 ? -1 : p.stops[stop].n;   // last competition reached
+    for (let j = l.shown; j <= stop; j++) l.lines[j] && l.group.addLayer(l.lines[j]);
+    for (let j = stop + 1; j < l.shown; j++) l.lines[j] && l.group.removeLayer(l.lines[j]);
+    for (let j = l.seen; j <= k; j++) l.group.addLayer(l.dots[j]);
+    for (let j = k + 1; j < l.seen; j++) l.group.removeLayer(l.dots[j]);
+    l.shown = stop + 1; l.seen = k + 1;
+    if (stop < 0) { l.partial.setLatLngs([]); l.group.removeLayer(l.head); return { k, stop, f }; }
+    let at = p.stops[stop].ll;
     if (f > 0) {
-      const pts = p.legs[k + 1], x = ease(f) * (pts.length - 1), n = Math.floor(x), r = x - n;
+      const pts = p.legs[stop + 1], x = ease(f) * (pts.length - 1), n = Math.floor(x), r = x - n;
       const b = pts[Math.min(n + 1, pts.length - 1)];
       at = [pts[n][0] + (b[0] - pts[n][0]) * r, pts[n][1] + (b[1] - pts[n][1]) * r];
       l.partial.setLatLngs(copies([...pts.slice(0, n + 1), at]));
-      focus.push(p.route[k].ll, p.route[k + 1].ll);
+      focus.push(p.stops[stop].ll, p.stops[stop + 1].ll);
     } else {
       l.partial.setLatLngs([]);
       focus.push(at);
-      if (k > 0) focus.push(p.route[k - 1].ll);
+      if (stop > 0) focus.push(p.stops[stop - 1].ll);
     }
     l.head.getLayers().forEach((m, c) => m.setLatLng(shifted(at, COPIES[c])));
     if (!map.hasLayer(l.head)) l.group.addLayer(l.head);
     l.head.eachLayer(m => m._map && m.bringToFront());
-    return { k, f };
+    return { k, stop, f };
   });
 
   if (following && focus.length) moveCamera(focus.map(ll => near(ll, focus[0][1])));
-  const key = state.map(s => s ? s.k : "-").join() + miles;
+  const key = state.map(s => s ? s.stop : "-").join() + miles;
   if (key !== cardKey) { cardKey = key; renderCards(state); renderStats(state); }
   $("#date").textContent = fmtDay(shownDay());
   drawPlayhead();
@@ -389,7 +435,7 @@ function stopGlide() {
 
 function fitAll() {
   stopGlide();
-  const routes = people.filter(Boolean).map(p => p.route.map(c => c.ll));
+  const routes = people.filter(Boolean).map(p => p.stops.map(s => s.ll));
   const mean = r => r.reduce((sum, ll) => sum + ll[1], 0) / r.length;
   // Move the second route onto the same world copy as the first.
   const pts = routes.flatMap(r => r.map(ll => shifted(ll, Math.round((mean(routes[0]) - mean(r)) / 360) * 360)));
@@ -461,8 +507,9 @@ function renderStats(state) {
     if (!s) return "";
     const p = people[i], seen = p.route.slice(0, s.k + 1);
     let medals = 0, pbs = 0, longest = 0;
-    seen.forEach((c, j) => {
-      if (j) longest = Math.max(longest, c.cumKm - seen[j - 1].cumKm);
+    const trail = p.stops.slice(0, s.stop + 1);
+    trail.forEach((c, j) => { if (j) longest = Math.max(longest, c.cumKm - trail[j - 1].cumKm); });
+    seen.forEach(c => {
       for (const r of c.results) {
         if (["f","c"].includes(r.round_type_id) && r.pos <= 3 && r.best > 0) medals++;
         pbs += !!r.pbSingle + !!r.pbAverage;
@@ -472,8 +519,7 @@ function renderStats(state) {
     return `<div class="panel" style="--c:${COLORS[i]}">
       <b>${esc(p.name)}</b> <a href="https://www.worldcubeassociation.org/persons/${encodeURIComponent(p.id)}" target="_blank" rel="noopener">${esc(p.id)}</a>
       <div class="nums">
-        ${num(dist(seen.length ? seen.at(-1).cumKm : 0), "travelled")}
-        ${num(seen.length, "competitions")}
+        ${num(dist(trail.length ? trail.at(-1).cumKm : 0), "travelled")}        ${num(seen.length, "competitions")}
         ${num(new Set(seen.map(c => c.country_iso2)).size, "countries")}
         ${num(dist(longest), "longest hop")}
         ${num(p.hasResults ? medals : "–", "medals")}
@@ -616,8 +662,8 @@ function quietUntil() {
   for (const p of people) {
     if (!p) continue;
     const { k } = position(p, t);
-    if (k >= 0 && t - p.route[k].at < speed * LINGER_SECONDS) return t;
-    const next = p.route[k + 1];
+    if (k >= 0 && t - p.stops[k].at < speed * LINGER_SECONDS) return t;
+    const next = p.stops[k + 1];
     if (next) resume = Math.min(resume, next.at - speed * HOP_SECONDS);
   }
   return Math.max(t, resume);
@@ -641,6 +687,7 @@ function setSpeed(v) {
   speed = Math.max(min, Math.min(max, +v || min));
   speed = mode === "dates" ? Math.round(speed) : Math.round(speed * 100) / 100;
   if (mode === "even") evenSpeed = speed;
+    placeHomes(); cardKey = "";
   $("#speedNum").value = speed;
   $("#speed").value = Math.log(speed / min) / Math.log(max / min) * 1000;   // log scale: fine control at slow speeds
   $("#unit").textContent = unit;
@@ -676,7 +723,35 @@ $("#units").onclick = e => { miles = !miles; e.target.textContent = miles ? "mi"
 document.addEventListener("keydown", e => {
   if (e.code === "Space" && !$("#viewer").hidden && !/INPUT|BUTTON|SUMMARY|A/.test(e.target.tagName)) { e.preventDefault(); $("#play").click(); }
 });
+/* ---------- home cities (kept in memory only) ---------- */
+let homes = [];   // { year, lat, lng }
 
+function paintHomes() {
+  $("#homeList").innerHTML = homes.map((h, i) =>
+    `<button data-home="${i}" title="Remove">${h.year} → ${h.lat.toFixed(1)}, ${h.lng.toFixed(1)} ✕</button>`).join(" ");
+}
+function setHome(e) {
+  const year = +$("#homeYear").value || +people[0].route[0].start_date.slice(0, 4);
+  const { lat, lng } = e.latlng.wrap();
+  homes = [...homes.filter(h => h.year !== year), { year, lat, lng }].sort((a, b) => a.year - b.year);
+  $("#homePick").textContent = "📍 Pick on map";
+  paintHomes();
+  refresh();
+}
+$("#homeOn").onchange = e => { $("#homeBox").hidden = !e.target.checked; if (people.some(Boolean)) refresh(); };
+$("#homePick").onclick = () => {
+  if (!people[0]) return;
+  $("#homePick").textContent = "Now click your city on the map…";
+  map.off("click", setHome).once("click", setHome);
+};
+$("#homeList").onclick = e => {
+  const b = e.target.closest("[data-home]");
+  if (!b) return;
+  homes.splice(+b.dataset.home, 1);
+  paintHomes();
+  refresh();
+};
+$("#homeOn").checked = false;
 /* ---------- loading a person ---------- */
 const tokens = [0, 0];
 const loading = ["", ""], errors = ["", ""];
