@@ -86,6 +86,15 @@
   .home-row b { min-width:160px; }
   .home-row input { width:76px; padding:4px 6px; border:1px solid var(--line); border-radius:6px; background:var(--card); }
   .home-pin { font-size:26px; line-height:28px; text-align:center; }
+    #homeAdv { flex-basis:100%; }
+  #homeAdv summary { cursor:pointer; color:var(--muted); }
+  #homeAdv .home-row { margin:8px 0; }
+  #advTarget { font:inherit; color:inherit; background:var(--card); border:1px solid var(--line); border-radius:6px; padding:5px; }
+  #advList { max-height:240px; overflow:auto; border:1px solid var(--line); border-radius:8px; user-select:none; }
+  #advList label { display:flex; gap:8px; align-items:center; padding:4px 10px; cursor:pointer; }
+  #advList label:hover { background:var(--hover); }
+  #advList span { flex:1; }
+  #advList small { color:var(--muted); }
 </style>
 </head>
 <body>
@@ -132,6 +141,15 @@
       <div class="controls" id="homeBox" hidden>
         <div id="homeList"></div>
         <button id="homePick">➕ Add location</button>
+                <details id="homeAdv">
+          <summary>Advanced: assign competitions</summary>
+          <div class="home-row">
+            <label><input id="advAll" type="checkbox"> Select all</label>
+            <select id="advTarget"></select>
+            <button id="advApply">Assign selected</button>
+          </div>
+          <div id="advList"></div>
+        </details>
       </div>
       <div id="timeline" tabindex="0" role="slider" aria-label="Timeline date">
         <svg></svg>
@@ -240,7 +258,16 @@ const copies = pts => COPIES.map(d => pts.map(p => shifted(p, d)));
 const near = (ll, ref) => shifted(ll, Math.round((ref - ll[1]) / 360) * 360);
 
 // Keep each longitude within 180° of the previous one so Pacific hops take the short way.
+
 const HOME_KM = 50;   // how far from home still counts as "my home area"
+const overrides = new Map();   // competition id -> a home, or null for "no home"
+
+// A manual assignment beats the year ranges.
+function homeFor(c) {
+  if (overrides.has(c.id)) return overrides.get(c.id);
+  const year = +c.start_date.slice(0, 4);
+  return homes.filter(h => h.from <= year && year <= h.to).sort((a, b) => a.from - b.from).pop() || null;
+}
 
 // Do I go home between competition a and the next one, b?
 function goesHome(a, b, h) {
@@ -250,15 +277,21 @@ function goesHome(a, b, h) {
   const home = { latitude_degrees: h.lat, longitude_degrees: h.lng };
   return km(home, a) <= HOME_KM || km(home, b) <= HOME_KM;   // next day: stay over only if both are away
 }
+
 function prepare(person) {
   const on = person === people[0] && $("#homeOn").checked;
   const stops = [];
+  const homeStop = (h, extra) => ({ latitude_degrees: h.lat, longitude_degrees: h.lng, isHome: true, home: h, ...extra });
   person.route.forEach((c, i) => {
-    const year = +c.start_date.slice(0, 4), next = person.route[i + 1];
-    const h = on && homes.filter(h => h.from <= year && year <= h.to).sort((a, b) => a.from - b.from).pop();    const home = extra => ({ latitude_degrees: h.lat, longitude_degrees: h.lng, isHome: true, ...extra });
-    if (h && i === 0) stops.push(home({ n: -1, next: c }));
-    c.n = i; stops.push(c);
-    if (h && (!next || goesHome(c, next, h))) stops.push(home({ n: i, prev: c, next }));
+    const next = person.route[i + 1];
+    const h = on ? homeFor(c) : null;
+    if (h && i === 0) stops.push(homeStop(h, { n: -1, next: c }));
+    c.n = i; c.home = h; stops.push(c);
+    if (h && (!next || goesHome(c, next, h))) stops.push(homeStop(h, { n: i, prev: c, next }));
+    // Moved before the next competition: travel to the new place first.
+    const nextHome = on && next ? homeFor(next) : null;
+    if (nextHome && nextHome !== h && next.day - toDay(c.end_date) > 1)
+      stops.push(homeStop(nextHome, { n: i, prev: stops.at(-1), next, moved: true }));
   });
   let prev, total = 0;
   stops.forEach((s, i) => {
@@ -278,7 +311,8 @@ function placeHomes() {
     if (!s.isHome) return;
     if (!s.prev) { s.at = start; return; }
     const until = s.next ? s.next.at : end;
-    s.at = s.prev.at + Math.min(speed * (LINGER_SECONDS + HOP_SECONDS), (until - s.prev.at) / 2);
+    const wait = Math.min(speed * (LINGER_SECONDS + HOP_SECONDS), (until - s.prev.at) / 2);
+    s.at = s.moved ? until - wait : s.prev.at + wait;
   }));
 }
 
@@ -343,12 +377,14 @@ function buildLayers(i) {
   const partial = L.polyline([], { color, weight: 3.5, interactive: false }).addTo(group);
   const head = L.featureGroup(COPIES.map(() => L.circleMarker(p.route[0].ll, { radius: 8, color: "#fff", weight: 3, fillColor: color, fillOpacity: 1 })
     .bindTooltip(esc(p.name))));
-    if (i === 0 && $("#homeOn").checked) {
-    const icon = L.divIcon({ html: "📍", className: "home-pin", iconSize: [28, 28], iconAnchor: [14, 26] });
-    homes.forEach(h => COPIES.forEach(d => L.marker(shifted([h.lat, h.lng], d), { icon })
-      .bindTooltip(`${h.from}–${h.to}`, { permanent: true, direction: "top", offset: [0, -24] }).addTo(group)));
-  }
-  layers[i] = { group, lines, dots, partial, head, shown: 0, seen: 0, leg: null };
+    const pins = new Map();
+  const icon = L.divIcon({ html: "📍", className: "home-pin", iconSize: [28, 28], iconAnchor: [14, 26] });
+  p.stops.forEach(s => {
+    const h = s.home;
+    if (h && !pins.has(h)) pins.set(h, L.featureGroup(COPIES.map(d => L.marker(shifted([h.lat, h.lng], d), { icon })
+      .bindTooltip(`${h.from}–${h.to}`, { permanent: true, direction: "top", offset: [0, -24] }))));
+  });
+  layers[i] = { group, lines, dots, partial, head, shown: 0, seen: 0, leg: null, pins, pin: null };
 }
 
 // Where is this person at time t? k = last competition reached, f = progress of the flight to k+1.
@@ -380,6 +416,8 @@ function render() {
     for (let j = l.seen; j <= k; j++) l.group.addLayer(l.dots[j]);
     for (let j = k + 1; j < l.seen; j++) l.group.removeLayer(l.dots[j]);
     l.shown = stop + 1; l.seen = k + 1;
+    const pin = l.pins.get(p.stops[stop]?.home) || null;   // only where I live right now
+    if (pin !== l.pin) { l.pin && l.group.removeLayer(l.pin); pin && l.group.addLayer(pin); l.pin = pin; }
     if (stop < 0) { l.partial.setLatLngs([]); l.group.removeLayer(l.head); return { k, stop, f }; }
     let at = p.stops[stop].ll;
     if (f > 0) {
@@ -745,7 +783,47 @@ function paintHomes() {
     <input type="number" data-k="from" value="${h.from}" aria-label="From year"> to
     <input type="number" data-k="to" value="${h.to}" aria-label="To year">
     <button title="Remove">✕</button></div>`).join("");
+  paintAdv();
 }
+
+/* ----- advanced: assign competitions by hand ----- */
+const picked = new Set();
+let lastPick = null;
+
+function paintAdv() {
+  const route = people[0]?.route || [], target = $("#advTarget").value, scroll = $("#advList").scrollTop;
+  $("#advTarget").innerHTML = homes.map((h, i) => `<option value="${i}">${esc(h.name)} (${h.from}–${h.to})</option>`).join("")
+    + `<option value="none">No home</option><option value="auto">Automatic (by year)</option>`;
+  if ([...$("#advTarget").options].some(o => o.value === target)) $("#advTarget").value = target;
+  $("#advList").innerHTML = route.map((c, i) => `<label>
+    <input type="checkbox" data-n="${i}" ${picked.has(c.id) ? "checked" : ""}>
+    <span>${esc(c.name)} <small>${fmtDay(c.day)}</small></span>
+    <small>${esc(homeFor(c)?.name ?? "no home")}${overrides.has(c.id) ? " ✎" : ""}</small></label>`).join("");
+  $("#advList").scrollTop = scroll;
+  $("#advAll").checked = route.length > 0 && route.every(c => picked.has(c.id));
+}
+$("#homeAdv").ontoggle = paintAdv;
+$("#advAll").onchange = e => {
+  people[0]?.route.forEach(c => e.target.checked ? picked.add(c.id) : picked.delete(c.id));
+  paintAdv();
+};
+// Shift-click selects everything between two checkboxes.
+$("#advList").onclick = e => {
+  if (e.target.type !== "checkbox") return;
+  const n = +e.target.dataset.n, from = e.shiftKey && lastPick !== null ? lastPick : n;
+  people[0].route.slice(Math.min(n, from), Math.max(n, from) + 1)
+    .forEach(c => e.target.checked ? picked.add(c.id) : picked.delete(c.id));
+  lastPick = n;
+  paintAdv();
+};
+$("#advApply").onclick = () => {
+  const v = $("#advTarget").value;
+  picked.forEach(id => v === "auto" ? overrides.delete(id) : overrides.set(id, v === "none" ? null : homes[v]));
+  picked.clear(); lastPick = null;
+  paintAdv();
+  refresh();
+};
+
 function addHome(e) {
   const { lat, lng } = e.latlng.wrap();
   // Start where the last location ended, or at the first year competing.
@@ -769,11 +847,13 @@ $("#homeList").onchange = e => {
   const row = e.target.closest(".home-row");
   row.querySelector('[data-k="from"]').value = h.from;
   row.querySelector('[data-k="to"]').value = h.to;
+  paintAdv();
   refresh();
 };
 $("#homeList").onclick = e => {
   if (!e.target.closest("button")) return;
-  homes.splice(+e.target.closest(".home-row").dataset.i, 1);
+  const [gone] = homes.splice(+e.target.closest(".home-row").dataset.i, 1);
+  overrides.forEach((h, id) => h === gone && overrides.delete(id));
   paintHomes();
   refresh();
 };
